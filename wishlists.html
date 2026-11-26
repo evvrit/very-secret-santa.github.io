@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>wishlists</title>
+    <link rel="stylesheet" href="wishlists.css">
+    <script>
+      // the Apps Script web app URL (ends in /exec), see apps-script/README.md
+      const API_URL = "";
+
+      const NAMES = ["Jean", "Laura", "Lois", "Brian", "Ike", "Elyse", "Mel", "Louis"];
+
+      let wishlists = {};
+
+      async function api(body) {
+        // text/plain keeps this a "simple" request, so no CORS preflight
+        const res = await fetch(API_URL, body && { method: "POST", body: JSON.stringify(body) });
+        return res.json();
+      }
+
+      // show wishlist text, turning bare URLs into links
+      function renderList(el, text) {
+        el.replaceChildren();
+        if (!text.trim()) {
+          el.textContent = "nothing here yet";
+          el.classList.add("empty");
+          return;
+        }
+        el.classList.remove("empty");
+        for (const part of text.split(/(https?:\/\/\S+)/)) {
+          if (/^https?:\/\//.test(part)) {
+            const a = document.createElement("a");
+            a.href = a.textContent = part;
+            a.target = "_blank";
+            a.rel = "noopener";
+            el.append(a);
+          } else {
+            el.append(part);
+          }
+        }
+      }
+
+      function buildTile(name) {
+        const tile = document.createElement("div");
+        tile.className = "tile";
+        tile.innerHTML = `
+          <div class="card">
+            <div class="face front"><h2></h2></div>
+            <div class="face back">
+              <h3></h3>
+              <div class="view">
+                <p class="list">loading...</p>
+                <button class="edit">edit</button>
+              </div>
+              <form class="unlock" hidden>
+                <label>last 4 of your code <input class="code" autocomplete="off" maxlength="4"></label>
+                <p class="error"></p>
+                <div class="buttons"><button>unlock</button><button type="button" class="cancel">cancel</button></div>
+              </form>
+              <form class="editor" hidden>
+                <textarea maxlength="5000" placeholder="one idea per line, links welcome"></textarea>
+                <p class="error"></p>
+                <div class="buttons"><button>save</button><button type="button" class="cancel">cancel</button></div>
+              </form>
+            </div>
+          </div>`;
+        tile.querySelector("h2").textContent = name;
+        tile.querySelector("h3").textContent = name;
+
+        const view = tile.querySelector(".view");
+        const unlock = tile.querySelector(".unlock");
+        const editor = tile.querySelector(".editor");
+        const textarea = editor.querySelector("textarea");
+        let code = "";
+
+        function show(panel) {
+          for (const p of [view, unlock, editor]) p.hidden = p !== panel;
+          for (const e of tile.querySelectorAll(".error")) e.textContent = "";
+        }
+
+        // flip on any click that isn't on a control or a link
+        tile.addEventListener("click", e => {
+          if (e.target.closest("button, input, textarea, label, a")) return;
+          if (!view.hidden) tile.classList.toggle("flipped");
+        });
+
+        tile.querySelector(".edit").addEventListener("click", () => {
+          show(unlock);
+          unlock.querySelector(".code").value = "";
+          unlock.querySelector(".code").focus();
+        });
+
+        for (const btn of tile.querySelectorAll(".cancel")) {
+          btn.addEventListener("click", () => show(view));
+        }
+
+        unlock.addEventListener("submit", async e => {
+          e.preventDefault();
+          const error = unlock.querySelector(".error");
+          code = unlock.querySelector(".code").value;
+          error.textContent = "checking...";
+          try {
+            const res = await api({ action: "check", name, code });
+            if (!res.ok) return void (error.textContent = res.error);
+          } catch {
+            return void (error.textContent = "couldn't reach the server");
+          }
+          show(editor);
+          textarea.value = wishlists[name] || "";
+          textarea.focus();
+        });
+
+        editor.addEventListener("submit", async e => {
+          e.preventDefault();
+          const error = editor.querySelector(".error");
+          error.textContent = "saving...";
+          try {
+            const res = await api({ action: "save", name, code, wishlist: textarea.value });
+            if (!res.ok) return void (error.textContent = res.error);
+          } catch {
+            return void (error.textContent = "couldn't save, try again");
+          }
+          wishlists[name] = textarea.value;
+          renderList(view.querySelector(".list"), textarea.value);
+          show(view);
+        });
+
+        return tile;
+      }
+
+      document.addEventListener("DOMContentLoaded", async () => {
+        const grid = document.getElementById("grid");
+        for (const name of NAMES) grid.append(buildTile(name));
+
+        const lists = grid.querySelectorAll(".list");
+        try {
+          if (!API_URL) throw new Error("API_URL not set");
+          wishlists = (await api()).wishlists;
+          NAMES.forEach((name, i) => renderList(lists[i], wishlists[name] || ""));
+        } catch {
+          for (const el of lists) el.textContent = "couldn't load wishlists";
+        }
+      });
+    </script>
+  </head>
+  <body>
+    <main id="grid"></main>
+  </body>
+</html>
